@@ -1,0 +1,72 @@
+name: Twilio Deactivation Scrub (daily)
+
+# Runs the deactivation scrub against FUB once per day. Pulls Twilio's
+# Deactivations API (free), intersects with FUB Lead-stage phones, marks
+# matches as Invalid. The full 365-day historic catch-up has already been
+# done locally; this is the daily incremental keep-current pass.
+#
+# Required repo secrets:
+#   FUB_API_KEY
+#   SIERRA_API_KEY
+#   TWILIO_API_KEY_SID
+#   TWILIO_API_KEY_SECRET
+#
+# Schedule: 10:30 UTC daily = 3:30am Pacific (PDT) / 2:30am Pacific (PST).
+# Pacific time drifts by an hour twice a year; that's fine — still off-hours.
+
+on:
+  schedule:
+    - cron: '30 10 * * *'
+  workflow_dispatch:    # allow manual fire from the Actions tab
+
+jobs:
+  scrub:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install deps
+        run: pip install requests
+
+      - name: Write .env from secrets
+        run: |
+          cat > .env <<EOF
+          FUB_API_KEY=${{ secrets.FUB_API_KEY }}
+          SIERRA_API_KEY=${{ secrets.SIERRA_API_KEY }}
+          TWILIO_API_KEY_SID=${{ secrets.TWILIO_API_KEY_SID }}
+          TWILIO_API_KEY_SECRET=${{ secrets.TWILIO_API_KEY_SECRET }}
+          EOF
+          chmod 600 .env
+
+      - name: Run scrub (last 2 days, Lead-stage only)
+        run: |
+          # Script expects the workdir to be /home/matthew/automation but
+          # in CI we patch ROOT at runtime via env var override.
+          mkdir -p logs chatbot/corpus
+          AUTOMATION_ROOT="$(pwd)" python scripts/twilio_deactivation_scrub.py \
+              --lookback-days 2 --live --skip-sierra
+
+      - name: Upload matches artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deactivation-matches-${{ github.run_id }}
+          path: chatbot/corpus/twilio_deactivation_matches.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Upload log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scrub-log-${{ github.run_id }}
+          path: logs/twilio_deactivation_scrub.log
+          if-no-files-found: ignore
+          retention-days: 30
