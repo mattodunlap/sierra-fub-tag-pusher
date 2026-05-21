@@ -192,20 +192,28 @@ def update_phone_status_in_fub(pid: int, phones: list, deactivated_digits: set) 
 
 # ---------- Sierra ----------
 
-def add_sierra_tag(sierra_id: int, tag_name: str = SIERRA_BAD_PHONE_TAG) -> tuple[bool, str]:
-    """Add a tag to a Sierra lead via public REST."""
+def set_sierra_phone_status(sierra_id: int, status: str = 'WrongNumber') -> tuple[bool, str]:
+    """Set Sierra phoneStatus enum on a lead. PUT is a partial update —
+    only the fields we send get modified. Valid enum values include:
+    WrongNumber, DoNotCall, TalkingToProspect (and more). For deactivated
+    phones we use WrongNumber so Sierra's UI shows the lead as bad-number
+    and the dialer skips them."""
     try:
         r = requests.put(
-            f'{SIERRA_REST}/leads/{sierra_id}/tags',
+            f'{SIERRA_REST}/leads/{sierra_id}',
             headers={**SIERRA_HEADERS, 'Content-Type': 'application/json'},
-            json=[tag_name],
+            json={'phoneStatus': status},
             timeout=20,
         )
-        if r.status_code in (200, 201, 204):
+        if r.status_code == 200 and (r.json() or {}).get('success'):
             return True, 'ok'
         return False, f'HTTP {r.status_code}: {r.text[:120]}'
     except Exception as e:
         return False, f'err: {e}'
+
+
+# Backwards-compat alias for any callers that still expect the old name
+add_sierra_tag = set_sierra_phone_status
 
 
 # ---------- Main ----------
@@ -332,12 +340,12 @@ def main():
         f'{" (DRY RUN — no writes)" if not write else ""}')
     if n_fub_failed: log(f'FUB updates failed: {n_fub_failed}')
     if not args.skip_sierra:
-        log(f'Sierra leads tagged "{SIERRA_BAD_PHONE_TAG}": {n_sierra_tagged}'
+        log(f'Sierra leads phoneStatus → WrongNumber: {n_sierra_tagged}'
             f'{" (DRY RUN)" if not write else ""}')
         if n_no_sierra_id:
             log(f'Matched leads with no Sierra ID (FUB-only): {n_no_sierra_id}')
         if n_sierra_failed:
-            log(f'Sierra tag-add failed: {n_sierra_failed}')
+            log(f'Sierra phoneStatus update failed: {n_sierra_failed}')
             for s in sierra_err_samples:
                 log(f'   sample: {s}')
 
